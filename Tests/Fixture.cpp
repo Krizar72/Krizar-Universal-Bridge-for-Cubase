@@ -7,7 +7,7 @@ struct Fixture final : AudioProcessor {
     AudioParameterFloat* gain;
     bool on=false;
     Fixture():AudioProcessor(BusesProperties().withOutput("Out",AudioChannelSet::stereo(),true)){
-        addParameter(gain=new AudioParameterFloat(ParameterID{"gain",1},"Gain",0.f,1.f,.5f));
+        addParameter(gain=new AudioParameterFloat(ParameterID{"gain",1},"Gain",NormalisableRange<float>(0.f,1.f),.5f));
     }
     const String getName() const override{return "KUBFixture";}
     bool acceptsMidi() const override{return true;}
@@ -34,7 +34,26 @@ struct Fixture final : AudioProcessor {
     }
     void getStateInformation(MemoryBlock& b) override{MemoryOutputStream(b,false).writeFloat(gain->get());}
     void setStateInformation(const void* ptr,int n) override{if(n==4)*gain=MemoryInputStream(ptr,4,false).readFloat();}
-    bool hasEditor() const override{return false;}
-    AudioProcessorEditor* createEditor() override{return nullptr;}
+    // A real Intel VST3 editor emits one two-step edit when it is visible.
+    // The test host must receive it through both VST3 wrappers without
+    // issuing a MIDI command or touching the bridge controls.
+    struct Editor final : AudioProcessorEditor, private Timer {
+        Fixture& synth;
+        explicit Editor(Fixture& f):AudioProcessorEditor(f),synth(f){
+            setSize(250,110);
+            startTimer(35);
+        }
+        void timerCallback() override{
+            if(!isShowing())return;
+            stopTimer();
+            auto* q=synth.gain;
+            q->beginChangeGesture();
+            q->setValueNotifyingHost(.75f);
+            q->setValueNotifyingHost(.625f);
+            q->endChangeGesture();
+        }
+    };
+    bool hasEditor() const override{return true;}
+    AudioProcessorEditor* createEditor() override{return new Editor(*this);}
 };
 AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new Fixture();}

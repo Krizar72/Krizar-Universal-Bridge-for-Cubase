@@ -77,6 +77,7 @@ class Session {
     }
 public:
     Shared* data=nullptr;
+    Automation* automation=nullptr;
     std::atomic<bool> failed{false};
     String key;
     Session()=default;
@@ -85,7 +86,7 @@ public:
         if(socket>=0){shutdown(socket,SHUT_RDWR);close(socket);}
         for(int i=0;i<60&&!exited();++i)Thread::sleep(5);
         if(!exited()){kill(pid,SIGKILL);while(waitpid(pid,nullptr,0)<0&&errno==EINTR){}}
-        if(data)munmap(data,sizeof(Shared));
+        if(data)munmap(data,sizeof(SharedBlock));
     }
     String start(String id, const File& file, bool synth,double rate,const MemoryBlock& restore) {
         key=id;
@@ -97,9 +98,11 @@ public:
         unlink(path.c_str());
         fcntl(mem,F_SETFD,FD_CLOEXEC);
         void* map=MAP_FAILED;
-        if(!ftruncate(mem,sizeof(Shared)))map=mmap(nullptr,sizeof(Shared),PROT_READ|PROT_WRITE,MAP_SHARED,mem,0);
+        if(!ftruncate(mem,sizeof(SharedBlock)))map=mmap(nullptr,sizeof(SharedBlock),PROT_READ|PROT_WRITE,MAP_SHARED,mem,0);
         if(map==MAP_FAILED){close(mem);return "Cannot map audio buffer";}
-        data=new(map) Shared;
+        auto* block=new(map) SharedBlock;
+        data=&block->core;
+        automation=&block->automation;
         auto& s=*data;
         s.instrument=synth; s.rate=rate;
         file.getFullPathName().copyToUTF8(s.path,sizeof s.path);
@@ -134,6 +137,16 @@ public:
             Thread::sleep(5);
         }
         return "Guest load timeout";
+    }
+    void requestEditor() {
+        if (failed || !data || pid <= 0) return;
+        if (@available(macOS 14.0, *)) {
+            if (NSApp.active) {
+                auto* helper = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+                if (helper) [NSApp yieldActivationToApplication:helper];
+            }
+        }
+        data->editor = 1;
     }
     bool exchange(bool offline) {
         std::atomic_thread_fence(std::memory_order_release);

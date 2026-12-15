@@ -32,6 +32,41 @@ struct alignas(64) Shared {
     float samples[2][frames];
     unsigned char state[stateBytes];
 };
+// Keep the entire 0.1.x memory layout intact. The helper detects the
+// optional extension by mapping length, including during a live upgrade.
+struct Edit {
+    int32_t index;
+    enum Action : int32_t { begin, change, end } action;
+    float value;
+};
+struct alignas(64) Automation {
+    static constexpr uint32_t capacity=2048;
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+    uint8_t canEdit[slots]{};
+    float defaults[slots]{};
+    alignas(64) std::atomic<uint32_t> write{0};
+    alignas(64) std::atomic<uint32_t> read{0};
+    Edit queue[capacity]{};
+
+    bool push(Edit e){
+        const auto w=write.load(std::memory_order_relaxed);
+        if(w-read.load(std::memory_order_acquire)>=capacity)return false;
+        queue[w%capacity]=e;
+        write.store(w+1,std::memory_order_release);
+        return true;
+    }
+    bool pop(Edit& e){
+        const auto r=read.load(std::memory_order_relaxed);
+        if(r==write.load(std::memory_order_acquire))return false;
+        e=queue[r%capacity];
+        read.store(r+1,std::memory_order_release);
+        return true;
+    }
+};
+struct SharedBlock {
+    Shared core;
+    Automation automation;
+};
 inline bool transfer(int fd, bool sendByte) {
     char c='b';
     ssize_t n;

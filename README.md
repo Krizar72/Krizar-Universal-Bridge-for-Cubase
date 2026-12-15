@@ -1,14 +1,18 @@
 # Krizar Universal Bridge for Cubase
 
-**VST3 for Steinberg Cubase · macOS · Apple silicon · 0.1.0 beta**
+**VST3 for Steinberg Cubase · macOS · Apple silicon · 0.2.0 beta**
 
-[Download the macOS beta](https://github.com/Krizar72/Krizar-Universal-Bridge-for-Cubase/releases/tag/v0.1.0-beta) · [Italiano](docs/Italiano.md) · [Build and test](docs/Build.md) · [Support via PayPal](SUPPORT.md)
+[Published builds](https://github.com/Krizar72/Krizar-Universal-Bridge-for-Cubase/releases) · [Italiano](docs/Italiano.md) · [Build and test](docs/Build.md) · [Support via PayPal](SUPPORT.md)
 
 Use older Intel-only Mac VST3 effects and instruments in **Cubase on Apple silicon**. Insert **Krizar Bridge FX** on an audio channel or add **Krizar Bridge Instrument** to an instrument track. Each loaded plug-in runs in a separate Intel process under Rosetta. Cubase stays native.
 
 ## Beta testing
 
-DirtyFilterPlus, HoRNet3XOver and a test instrument passed checks in a separate JUCE VST3 host on macOS 26.7.4. Testing inside Cubase is still pending. Compatibility depends on the guest, its licensing software and the host. Work on a copy of your project and keep a rendered track for future sessions.
+Version 0.2.0 opens the original editor when you load a guest or reopen its insert. The bridge collapses to a small bar. **Editor** brings the separate window back, **Controls** shows the selector and alternative knobs. Closing the insert hides the guest editor and keeps the audio running. Restart the DAW after updating.
+
+The bridge sends guest edits and parameter names to the host. A separate VST3 test host received edits from the Intel instrument fixture and a simulated drag in the original Dirty Filter Plus editor. The test also verified playback and state recall.
+
+On macOS 26.7.4, the original DirtyFilterPlus and HoRNet3XOver windows passed separate window-level tests with simulated app switches. The earlier 0.1.0 build processed and exported both effects in native Cubase Pro 15. DirtyFilterPlus also passed automation and project recall checks there. Instrument tests used a synthetic guest in a separate test host. Compatibility depends on the guest, its licensing software and the host. Work on a copy of your project and keep a rendered track for future sessions.
 
 ## Install
 
@@ -26,11 +30,13 @@ These builds have local ad hoc signatures and lack Apple notarization. macOS may
 
 1. Click **Scan**. The list includes Intel-only bundles from `~/Library/Audio/Plug-Ins/VST3` (U) and `/Library/Audio/Plug-Ins/VST3` (S). Both effects and instruments appear. Architecture is checked before loading.
 2. Select a plug-in and click **Load** with playback stopped. Loading the wrong type displays an error. Loading a new guest or reloading starts it at its defaults.
-3. Click **Open editor** to show the guest in a separate window. Closing that window leaves processing active.
-4. For automation, use the numbered controls on the bridge. **Control 01** through **Control 64** follow guest parameter order. Check mappings after changing plug-ins or versions. Changes made inside the separate guest editor may not write host automation.
+3. Enable **W** in Cubase and start playback. Move a knob in the original editor.
+4. Stop, disable **W**, enable **R** and play back the passage. Host automation controls the guest. The full **Controls** panel is still available for manual mapping checks.
 5. Save the project. State recall depends on the original guest, its relative path and the guest’s own state support.
 
 ## Limits of this beta
+
+- The first 64 parameters keep their original bridge IDs in guest order. Recording from the plug-in window requires an automatable parameter and edit events from the guest. Some hosts cache names or show numbered controls. Check the mapping when changing plug-ins or versions. Values on the bridge use percentages.
 
 - One guest per instance. First matching class in a bundle. Main mono/stereo bus only. No sidechains, multiple outputs, VST2, AU, 32-bit or Windows plug-ins. Native and universal guests are omitted from the list.
 - Short MIDI input messages only, up to 512 per 2,048-frame chunk. No SysEx or MIDI output. Tempo and position forwarding depend on the host. Controls update at block boundaries.

@@ -6,11 +6,23 @@ namespace {
 using namespace juce;
 constexpr bool instrument=JucePlugin_IsSynth;
 struct Slot final : AudioProcessorParameterWithID {
-    std::atomic<float> value{0},pending{-1};
+    std::atomic<float> value{0},pending{-1},initial{0};
+    mutable std::mutex titleLock;
+    String title;
+    void configure(String next,float def){
+        std::lock_guard lock(titleLock);
+        title=next.trim();
+        initial=def;
+    }
+    String getName(int n) const override {
+        std::lock_guard lock(titleLock);
+        if(title.isEmpty())return AudioProcessorParameterWithID::getName(n);
+        return n>0?title.substring(0,n):title;
+    }
     explicit Slot(int i):AudioProcessorParameterWithID(ParameterID{"kub"+String(i+1),1},
         "Control "+String(i+1).paddedLeft('0',2)){}
     float getValue() const override{return value.load();}
-    float getDefaultValue() const override{return 0;}
+    float getDefaultValue() const override{return initial.load();}
     void setValue(float v) override{
         if(!std::isfinite(v))return;
         v=jlimit(0.f,1.f,v);
@@ -19,11 +31,62 @@ struct Slot final : AudioProcessorParameterWithID {
     float getValueForText(const String& t) const override{return jlimit(0.f,1.f,t.getFloatValue()/100.f);}
     String getText(float v,int) const override{return String(v*100,2)+"%";}
 };
-class Bridge final : public AudioProcessor {
+class Bridge final : public AudioProcessor, private Timer {
     std::unique_ptr<kub::Session> session;
     std::mutex control;
     SpinLock gate;
     std::array<Slot*,kub::slots> knobs{};
+    std::atomic<uint64_t> revision{0};
+    uint64_t displayed=0;
+    bool wasConnected=false;
+    enum Origin : unsigned { guest=1, local=2 };
+    unsigned touches[kub::slots]{};
+    void touch(int index,Origin source,bool down){
+        auto& mask=touches[index];
+        const bool wasDown=mask!=0;
+        mask=down?(mask|source):(mask&~source);
+        if(!wasDown && mask)knobs[index]->beginChangeGesture();
+        if(wasDown && !mask)knobs[index]->endChangeGesture();
+    }
+    void releaseGuest(){
+        for(int i=0;i<kub::slots;++i)touch(i,guest,false);
+    }
+    void timerCallback() override {
+        // Copy a bounded batch. Host callbacks can synchronously ask for
+        // state, so never call them with control or the audio gate held.
+        kub::Edit batch[256];
+        int n=0;
+        bool online;
+        uint64_t current;
+        {
+            std::unique_lock lock(control,std::try_to_lock);
+            if(!lock)return;
+            current=revision.load();
+            online=session && !session->failed;
+            if(online)
+                while(n<256 && session->automation->pop(batch[n]))++n;
+        }
+        if(current!=displayed || (wasConnected && !online))releaseGuest();
+        wasConnected=online;
+        if(current!=displayed){
+            displayed=current;
+            updateHostDisplay(ChangeDetails().withParameterInfoChanged(true));
+        }
+        for(int j=0;j<n && current==revision.load();++j){
+            const auto& e=batch[j];
+            if(!isPositiveAndBelow(e.index,kub::slots))continue;
+            if(e.action==kub::Edit::begin)touch(e.index,guest,true);
+            if(e.action==kub::Edit::end)touch(e.index,guest,false);
+            if(e.action==kub::Edit::change && (touches[e.index]&guest)
+                && e.value>=0 && e.value<=1){
+                auto* slot=knobs[e.index];
+                // The guest already applied this value. Avoid setValue(),
+                // which would enqueue the same edit for the next block.
+                slot->value=e.value;
+                slot->sendValueChangedMessageToListeners(e.value);
+            }
+        }
+    }
     String key,message="Select an Intel VST3";
     MemoryBlock snapshot;
     double rate=0;
@@ -50,6 +113,12 @@ class Bridge final : public AudioProcessor {
             }
             if(session)latency=session->data->latency;
         }
+        for(int i=0;i<kub::slots;++i){
+            const bool mapped=session && i<session->data->parameterCount;
+            knobs[i]->configure(mapped?String::fromUTF8(session->data->params[i].name):String{},
+                                mapped?session->automation->defaults[i]:0.f);
+        }
+        ++revision;
         setLatencySamples(latency);
     }
     bool load(const String& id,const MemoryBlock& saved,bool keepOld) {
@@ -68,8 +137,13 @@ public:
     std::atomic<float> peak{0};
     Bridge():AudioProcessor(buses()) {
         for(int i=0;i<kub::slots;++i)addParameter(knobs[i]=new Slot(i));
+        startTimerHz(100);
     }
-    ~Bridge() override {session.reset();}
+    ~Bridge() override {
+        stopTimer();
+        releaseGuest();
+        session.reset();
+    }
     const String getName() const override{return JucePlugin_Name;}
     bool acceptsMidi() const override{return true;}
     bool producesMidi() const override{return false;}
@@ -179,14 +253,21 @@ public:
             load(id,{},true);}
         updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     }
-    void show(){
+    void show(bool focus=true){
         std::lock_guard lock(control);
-        if(session && !session->failed)session->data->editor=1;
+        if(!session || session->failed)return;
+        if(focus)session->requestEditor();
+        else session->data->editor=2;
     }
-    struct Info {String name,detail,id;StringArray labels;bool online=false;};
+    void hideEditor(){
+        std::lock_guard lock(control);
+        if(session)session->data->editor=-1;
+    }
+    struct Info {String name,detail,id;StringArray labels;uint64_t revision=0;bool online=false;};
     Info info(){
         std::lock_guard lock(control);
         Info out;
+        out.revision=revision.load();
         out.id=key;out.detail=message;
         out.name=key.isEmpty()?"No plug-in loaded":key.fromLastOccurrenceOf("/",false,false);
         if(session && session->failed)out.detail="Guest stopped. Reload to reconnect.";
@@ -197,6 +278,7 @@ public:
         }
         return out;
     }
+    void uiTouch(int i,bool down){touch(i,local,down);}
     void setFromUI(int i,float v){knobs[i]->setValueNotifyingHost(v);}
     float value(int i)const{return knobs[i]->getValue();}
 };
@@ -204,12 +286,32 @@ public:
 class Panel final : public AudioProcessorEditor, private Timer {
     Bridge& host;
     ComboBox menu,bank;
-    TextButton refresh{"Scan"},connect{"Load"},open{"Open editor"},remove{"Unload"};
+    TextButton refresh{"Scan"},connect{"Load"},open{"Open editor"},remove{"Unload"},toggle{"Controls"};
     std::array<Slider,8> controls;
     std::vector<kub::Entry> entries;
     Bridge::Info status;
     Colour mint{0xff71e5bf},white{0xffedf2fa},soft{0xffa4afc3},card{0xff202734};
+    bool compact=false, presented=false;
     int page=0;
+    void layout(bool slim){
+        compact=slim;
+        menu.setVisible(!slim);refresh.setVisible(!slim);connect.setVisible(!slim);
+        bank.setVisible(!slim);remove.setVisible(!slim);
+        for(auto& c:controls)c.setVisible(!slim);
+        toggle.setVisible(status.online);
+        toggle.setButtonText(slim?"Controls":"Collapse");
+        open.setButtonText(slim?"Editor":"Open editor");
+        if(slim){
+            open.setBounds(230,10,78,32);
+            toggle.setBounds(316,10,88,32);
+            setSize(416,52);
+        } else {
+            open.setBounds(502,149,126,36);
+            toggle.setBounds(442,225,112,30);
+            setSize(766,426);
+        }
+        repaint();
+    }
     float level=0;
     void scan(){
         auto selected=menu.getSelectedItemIndex();
@@ -225,10 +327,21 @@ class Panel final : public AudioProcessorEditor, private Timer {
         connect.setEnabled(menu.getSelectedId()>0);
     }
     void timerCallback() override {
+        const auto previous=status.revision;
         status=host.info();
+        if(status.revision!=previous || (!status.online && compact)){
+            if(!status.online && entries.empty())scan();
+            presented=false;
+            layout(status.online);
+        }
+        if(status.online && !presented && isShowing()){
+            presented=true;
+            host.show(false);
+        }
         level=jmin(1.f,jmax(level*0.82f,host.peak.exchange(0.f)));
         open.setEnabled(status.online);
         remove.setEnabled(status.id.isNotEmpty());
+        if(compact){repaint();return;}
         for(int i=0;i<8;i++){
             int index=page*8+i;
             auto& c=controls[i];
@@ -244,7 +357,7 @@ public:
             c->setColour(ComboBox::backgroundColourId,card);
             c->setColour(ComboBox::outlineColourId,Colour(0xff3a4659));
         }
-        for(auto* c:{&refresh,&connect,&open,&remove}){
+        for(auto* c:{&refresh,&connect,&open,&remove,&toggle}){
             addAndMakeVisible(c);
             c->setColour(TextButton::buttonColourId,c==&connect?mint:card.brighter(.11f));
             c->setColour(TextButton::textColourOffId,c==&connect?card:white);
@@ -259,8 +372,8 @@ public:
             c.setColour(Slider::rotarySliderFillColourId,mint);
             c.setColour(Slider::rotarySliderOutlineColourId,Colour(0xff374356));
             c.setColour(Slider::thumbColourId,white);
-            c.onDragStart=[this,i]{host.getParameters()[page*8+i]->beginChangeGesture();};
-            c.onDragEnd=[this,i]{host.getParameters()[page*8+i]->endChangeGesture();};
+            c.onDragStart=[this,i]{host.uiTouch(page*8+i,true);};
+            c.onDragEnd=[this,i]{host.uiTouch(page*8+i,false);};
             c.onValueChange=[this,i]{host.setFromUI(page*8+i,(float)controls[i].getValue());};
             c.setBounds(24+i*90,267,82,82);
         }
@@ -269,12 +382,28 @@ public:
         menu.onChange=[this]{connect.setEnabled(menu.getSelectedId()>0);};
         refresh.onClick=[this]{scan();};
         connect.onClick=[this]{int i=menu.getSelectedItemIndex();if(i>=0)host.choose(entries[(size_t)i].key);timerCallback();};
-        open.onClick=[this]{host.show();};
+        open.onClick=[this]{presented=true;host.show();};
         remove.onClick=[this]{host.choose({});timerCallback();};
         menu.setBounds(26,79,504,36);refresh.setBounds(540,79,86,36);
         connect.setBounds(636,79,104,36);open.setBounds(502,149,126,36);
         remove.setBounds(638,149,90,36);bank.setBounds(568,225,172,30);
-        setSize(766,426);scan();timerCallback();startTimerHz(12);
+        status=host.info();
+        layout(status.online);
+        if(!compact)scan();
+        toggle.onClick=[this]{if(compact)scan();layout(!compact);};
+        timerCallback();
+        startTimerHz(12);
+    }
+    ~Panel() override {
+        stopTimer();
+        for(int i=0;i<8;++i)host.uiTouch(page*8+i,false);
+        if(presented)host.hideEditor();
+    }
+    void visibilityChanged() override {
+        if(!isShowing() && presented){
+            host.hideEditor();
+            presented=false;
+        }
     }
     void paint(Graphics& g) override {
         g.fillAll(Colour(0xff111722));
@@ -282,9 +411,16 @@ public:
             g.setColour(c);g.setFont(FontOptions(size));
             g.drawFittedText(s,x,y,w,24,centre?Justification::centred:Justification::centredLeft,1);
         };
+        if(compact){
+            const bool warning=status.detail!="Connected";
+            g.setColour(warning?Colour(0xffefb764):mint);g.fillEllipse(14,22,8,8);
+            text(status.name,white,16,32,warning?4:14,188);
+            if(warning)text(status.detail,soft,12,32,24,188);
+            return;
+        }
         text("K R I Z A R",mint,16,26,23,106);
         text(instrument?"Universal Bridge   /   Instrument":"Universal Bridge   /   FX",white,23,136,23,422);
-        text("ARM64   →   INTEL 64",soft,14,586,23,154,true);
+        text(String::fromUTF8("ARM64   →   INTEL 64"),soft,14,586,23,154,true);
         g.setColour(card);g.fillRoundedRectangle(26,134,714,68,8);
         g.setColour(status.online?mint:Colour(0xffefb764));g.fillEllipse(42,151,9,9);
         text(status.name,white,18,64,144,420);text(status.detail,soft,14,64,168,420);

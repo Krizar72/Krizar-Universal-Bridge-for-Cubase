@@ -1,8 +1,8 @@
-# Krizar Universal Bridge for Cubase · Build and test 0.1.0
+# Krizar Universal Bridge for Cubase · Build and test 0.2.0
 
 ## Build on Apple silicon
 
-Use Xcode Command Line Tools, CMake 3.22+ and a macOS SDK with both arm64 and x86_64 targets. Run these commands in Terminal from the root of the source tree.
+Use Xcode Command Line Tools with the macOS 14 SDK or later, CMake 3.22+ and a macOS SDK with both arm64 and x86_64 targets. Run these commands in Terminal from the root of the source tree.
 
 ```sh
 ./Scripts/build.command
@@ -29,7 +29,7 @@ KUB_TESTS=ON ./Scripts/build.command
 ./Scripts/check.command "PACKAGE_DIRECTORY"
 ```
 
-The test puts a synthetic instrument in a temporary home directory, exercises MIDI timing, automation, block splitting, save/restore on a new instance and the stopped-helper fallback. It opens the bridge panel briefly. The test guest exits deliberately on note 127. Never install it as a musical instrument.
+The test puts a synthetic instrument in a temporary home directory, exercises MIDI timing, automation, block splitting, save/restore on a new instance and the stopped-helper fallback. It opens the bridge panel and checks the automatic editor, dynamic titles and compact size. When the test instrument editor appears, it sends one gesture with two values. The test checks the exact sequence and verifies that playback produces no echo. The test guest exits deliberately on note 127. Never install it as a musical instrument.
 
 To check installed effects, append their exact paths relative to the system (S/) or user (U/) VST3 folder. The test expects the default preset to alter a stereo 440 Hz tone.
 
@@ -37,7 +37,18 @@ To check installed effects, append their exact paths relative to the system (S/)
 ./Scripts/check.command "PACKAGE_DIRECTORY" "S/DirtyFilterPlus.vst3" "U/HoRNet3XOver.vst3"
 ```
 
-These checks use a JUCE VST3 host. They do not measure scheduling under actual DAW load, verify the separate guest editor or establish compatibility with every host.
+These checks use a JUCE VST3 host. They leave scheduling under real DAW load and compatibility with other hosts unverified.
+
+### Guest editor check
+
+With KUB_TESTS enabled, run this optional test on a Mac with a graphical session. Replace the sample path with a trusted Intel VST3 installed on the test Mac.
+
+```sh
+cmake --build build/x86_64 --target EditorCheck --config Release
+build/x86_64/EditorCheck_artefacts/Release/EditorCheck "/Library/Audio/Plug-Ins/VST3/DirtyFilterPlus.vst3"
+```
+
+This Intel executable opens the real editor and checks its native window level. It simulates switching away and back, closing, and reopening. To check a DAW session, press **Editor**, click the mixer, switch to another application and return. The editor should stay above the DAW, hide while another app is active and stay closed after an explicit close.
 
 ## Compilazione in italiano
 

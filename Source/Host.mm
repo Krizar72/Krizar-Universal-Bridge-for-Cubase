@@ -3,7 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <sys/stat.h>
 #include <thread>
-#include "Protocol.h"
+#include "Automation.h"
+#include "EditorWindow.h"
 
 namespace {
 using namespace juce;
@@ -11,30 +12,19 @@ struct Clock final : AudioPlayHead {
     PositionInfo info;
     Optional<PositionInfo> getPosition() const override { return info; }
 };
-struct Window final : DocumentWindow {
-    explicit Window(AudioPluginInstance& p)
-        : DocumentWindow("Krizar Bridge  /  "+p.getName(),Colour(0xff171a22),closeButton) {
-        setUsingNativeTitleBar(true);
-        auto* panel=p.createEditorIfNeeded();
-        if (!panel) panel=new GenericAudioProcessorEditor(p);
-        setContentOwned(panel,true);
-        setResizable(panel->isResizable(),false);
-        centreWithSize(panel->getWidth(),panel->getHeight());
-    }
-    void closeButtonPressed() override { setVisible(false); }
-};
-
 struct Host {
     kub::Shared& s;
     VST3PluginFormat format;
     Clock playhead;
     std::unique_ptr<AudioPluginInstance> plugin;
-    std::unique_ptr<Window> window;
+    kub::Automation* automation;
+    kub::GuestEdits edits;
+    std::unique_ptr<kub::EditorWindow> window;
     AudioBuffer<float> data;
     MidiBuffer midi;
     std::atomic<bool> done{false};
     int ins=0, outs=0;
-    explicit Host(kub::Shared& sh):s(sh) {}
+    Host(kub::Shared& sh,kub::Automation* a):s(sh),automation(a) {}
     bool fail(String message) {
         message.copyToUTF8(s.error,sizeof s.error); s.ready=-1; return false;
     }
@@ -75,6 +65,7 @@ struct Host {
             q->getName(48).copyToUTF8(s.params[i].name,sizeof s.params[i].name);
             s.params[i].fromGuest=q->getValue();
         }
+        edits.attach(p,automation,s.parameterCount);
         p.getName().copyToUTF8(s.name,sizeof s.name);
         return true;
     }
@@ -115,10 +106,15 @@ struct Host {
         done=true;
     }
     void control() {
-        if(s.editor.exchange(0)) {
-            if (!window) window=std::make_unique<Window>(*plugin);
-            window->setVisible(true); window->toFront(true);
-            [NSApp activateIgnoringOtherApps:YES];
+        edits.retry();
+        auto request=s.editor.exchange(0);
+        if(request<0){
+            if(window)window->closeButtonPressed();
+        } else if(request>0) {
+            if (!window) window=std::make_unique<kub::EditorWindow>(*plugin);
+            window->onClose=[this]{edits.finish();};
+            edits.start();
+            window->present(request==1);
         }
         if(s.snapshot.load()==1) {
             MemoryBlock m;
@@ -152,13 +148,15 @@ struct Host {
 int main() {
     @autoreleasepool {
         struct stat st{};
-        if(fstat(kub::memoryFD,&st)!=0 || st.st_size!=sizeof(kub::Shared))return 1;
-        auto* s=(kub::Shared*)mmap(nullptr,sizeof(kub::Shared),PROT_READ|PROT_WRITE,MAP_SHARED,kub::memoryFD,0);
+        if(fstat(kub::memoryFD,&st)!=0)return 1;
+        const bool extended=st.st_size==sizeof(kub::SharedBlock);
+        if(!extended && st.st_size!=sizeof(kub::Shared))return 1;
+        auto* s=(kub::Shared*)mmap(nullptr,st.st_size,PROT_READ|PROT_WRITE,MAP_SHARED,kub::memoryFD,0);
         if(s==MAP_FAILED || s->version!=kub::magic || s->rate<8000 || s->rate>384000)return 1;
         close(kub::memoryFD); kub::noPipe(kub::audioFD);
         ScopedJuceInitialiser_GUI gui;
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        Host host(*s);
+        Host host(*s,extended?&reinterpret_cast<kub::SharedBlock*>(s)->automation:nullptr);
         return host.run();
     }
 }
