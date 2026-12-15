@@ -2,23 +2,28 @@
 
 **VST3 per Steinberg Cubase · macOS · Apple silicon · 0.2.0 beta**
 
-[Versioni pubblicate](https://github.com/Krizar72/Krizar-Universal-Bridge-for-Cubase/releases) · [English](../README.md) · [Compilazione](Build.md) · [Sostieni il progetto](../SUPPORT.md)
+**[Scarica la 0.2.0 beta per macOS (ZIP, 34,4 MB)](https://github.com/Krizar72/Krizar-Universal-Bridge-for-Cubase/releases/download/v0.2.0-beta/Krizar-Universal-Bridge-for-Cubase-0.2.0-beta-macOS.zip)** · [Note della versione](https://github.com/Krizar72/Krizar-Universal-Bridge-for-Cubase/releases/tag/v0.2.0-beta) · [English](../README.md) · [Compilazione](Build.md) · [Sostieni il progetto](../SUPPORT.md)
 
 Usa gli effetti e gli strumenti VST3 per Mac Intel con **Cubase in modalità nativa su Apple silicon**. Ogni istanza del bridge avvia un processo Intel separato con Rosetta per il VST3 che scegli. La compatibilità dipende dal singolo plug-in e dalla sua licenza. Lavora su una copia del progetto e conserva una traccia esportata.
 
-## Verifiche della beta
+## Novità della 0.2.0
 
-La 0.2.0 apre automaticamente l’editor originale quando carichi il plug-in o riapri l’insert. Il bridge si riduce a una barra. **Editor** riporta in primo piano la finestra separata, **Controls** mostra il selettore e i comandi alternativi. Chiudendo l’insert nascondi anche l’editor e l’audio continua. Dopo l’aggiornamento riavvia Cubase.
+- **Automazione dall’editor originale.** Attiva **W** in Cubase e muovi una manopola durante la riproduzione. Per riascoltare l’automazione disattiva **W** e attiva **R**.
+- **Nomi dei parametri.** Il bridge trasmette i nomi del plug-in a Cubase e conserva gli identificativi dei primi 64 controlli. La registrazione diretta richiede che il plug-in segnali le modifiche a un parametro automatizzabile.
+- **Barra compatta.** Quando carichi il plug-in o riapri l’insert, l’editor originale si apre in una finestra separata in primo piano. **Editor** la richiama e **Controls** mostra il selettore e i comandi del bridge.
 
-In un host VST3 di prova abbiamo verificato i gesti inviati dallo strumento Intel di test e un trascinamento simulato nell’editor originale di Dirty Filter Plus. Abbiamo verificato anche la lettura e il richiamo del valore salvato.
+## Prove in Cubase Pro 15
 
-Su macOS 26.7.4 le finestre originali di DirtyFilterPlus e HoRNet3XOver hanno superato una verifica separata del livello delle finestre con cambi di app simulati. Con la 0.1.0 abbiamo provato in Cubase Pro 15 nativo entrambi gli effetti in insert e in esportazione, oltre al richiamo del progetto e all’automazione di DirtyFilterPlus. Per lo strumento abbiamo usato un sintetizzatore di prova in un host separato.
+Cubase ha creato la corsia **Test Cutoff** e ha registrato il movimento inviato dall’editor di un effetto Intel di prova. Al secondo passaggio, con la scrittura disattivata, il plug-in ha ricevuto da Cubase la curva registrata. Abbiamo verificato anche il richiamo del valore di **hiCut** in un progetto precedente con Dirty Filter Plus.
+
+In un host VST3 separato abbiamo verificato un trascinamento simulato nell’editor originale di Dirty Filter Plus, le finestre di Dirty Filter Plus e HoRNet3XOver e uno strumento Intel di prova.
 
 ## Installazione
 
 Occorrono macOS 13.5 o successivo, [Rosetta disponibile](https://support.apple.com/it-it/102527) e il VST3 originale per Mac Intel a 64 bit, già installato e autorizzato. Apple ha annunciato limitazioni a Rosetta dopo macOS 27.
 
 - Chiudi Cubase.
+- Se stai aggiornando, sposta i due vecchi Krizar Bridge fuori da `~/Library/Audio/Plug-Ins/VST3` e conservali come copia di sicurezza. Lascia installati i plug-in originali.
 - Estrai il pacchetto che termina con **macOS.zip** oppure [compila i sorgenti](Build.md).
 - Apri la cartella che contiene i due file VST3.
 - Fai doppio clic su **Install.command**.
@@ -26,7 +31,7 @@ Occorrono macOS 13.5 o successivo, [Rosetta disponibile](https://support.apple.c
 - Se necessario, ripeti la scansione da **Studio → Gestore dei plug-in VST**.
 - Cerca **Krizar Bridge**.
 
-L’installazione si ferma se trova una copia esistente. Per aggiornarla o rimuoverla, chiudi Cubase e sposta i due Krizar Bridge fuori da `~/Library/Audio/Plug-Ins/VST3`. Lascia installati i plug-in originali.
+L’installazione si ferma se trova una copia esistente.
 
 Le firme sono locali e manca la notarizzazione Apple. macOS può bloccare i file scaricati. In quel caso usa la compilazione locale mantenendo attive le protezioni del Mac.
 
