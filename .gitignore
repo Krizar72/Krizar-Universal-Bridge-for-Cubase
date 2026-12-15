@@ -1,0 +1,7 @@
+.DS_Store
+build/
+dist/
+*.dSYM
+*.log
+*.vst3/
+.env
